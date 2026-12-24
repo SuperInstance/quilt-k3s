@@ -39,7 +39,7 @@ The best way to know if your system is resilient is to break it. The best time t
 
 Most chaos engineering tools require complex setup. You need a test cluster. You need to install Chaos Mesh or Litmus. You need to write complex YAML. You need to wire up monitoring. By the time you're done setting up, you've spent more time on the test infrastructure than the actual code.
 
-`quilt-k3s` is the opposite. It's a single `npm test` command. It spins up k3d (k3s in Docker). It deploys Quilt. It runs the scenarios. It reports. The whole thing takes 90 seconds.
+`quilt-k3s` is the opposite. It's a single `npm test` command. It spins up k3d (k3s in Docker). It deploys Quilt. It runs the scenarios. It reports. The whole thing takes 90 seconds. (That is the goal. See the note under Concrete proof for where it stands.)
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -99,12 +99,18 @@ For each scenario, the test:
 
 ## ✦ Concrete proof
 
-**1. Run all 5 scenarios in 90 seconds:**
+> **Where it stands.** The 34 unit tests pass, against mocks. `test` creates a
+> cluster and runs the scenarios but does not yet apply `manifests/`, so there is
+> no Quilt in that cluster to recover. The chaos workflow that applies them is
+> failing on `main`. The outputs below show the intended shape; they are not a
+> recorded run.
+
+**1. Run all 5 scenarios:**
 
 ```bash
 npx @superinstance/quilt-k3s test
-# Spins up k3d, deploys Quilt, runs all 5 scenarios
-# Reports: ✓ 5/5 passed in 87.3s
+# Spins up k3d, runs all 5 scenarios (needs Docker, k3d and kubectl)
+# Intended report: ✓ 5/5 passed
 ```
 
 **2. Run a single scenario:**
