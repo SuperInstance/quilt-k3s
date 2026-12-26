@@ -1,13 +1,12 @@
 # The fleet's own CI-bypass detector, run on every pull request.
 #
 # SuperInstance/plato-room-code-review ships the check that names this class of defect
-# correctly (`ci_bypass`: `|| true`, `continue-on-error: true`, `set +e`) at
-# reviewer.py:145-150. Until now it was wired into exactly one repository, and even there
-# the workflow could not run -- it referenced a composite action that does not exist.
+# correctly (`ci_bypass`: `|| true`, `continue-on-error: true`, `set +e`).
 #
-# The detector has no third-party dependencies, so it is checked out and run from source.
-# (It is not on PyPI, so the `pip install plato-room-code-review` form in its README cannot
-# work either.)
+# The detector is used as a composite action. The repository ships an action.yml, so
+# the job below calls it directly. The detector has no third-party dependencies, so the
+# action runs it from source: nothing is installed, and the action does not depend on
+# plato-core being on PyPI.
 name: PLATO Code Review
 
 on:
@@ -23,27 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Check out the detector
-        uses: actions/checkout@v4
-        with:
-          repository: SuperInstance/plato-room-code-review
-          ref: main
-          path: .plato-detector
-
       - name: Run the detector
-        working-directory: .plato-detector
-        # `--once` prints the report and returns; it does not post a review. tee it into the
-        # job summary so the finding is visible on the PR page instead of buried in a log.
-        # pipefail keeps the step honest if the detector itself crashes.
-        run: |
-          set -o pipefail
-          python -m plato_room_code_review.room \
-            --repo "${{ github.repository }}" \
-            --pr "${{ github.event.pull_request.number }}" \
-            --once | tee "$GITHUB_STEP_SUMMARY"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        uses: SuperInstance/plato-room-code-review@main
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
