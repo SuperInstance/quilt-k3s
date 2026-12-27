@@ -95,7 +95,7 @@ jobs:
         id: chaos
         run: |
           set +e
-          node dist/cli.js test \
+          node dist/src/cli.js test \
             --nodes 3 \
             --cluster ${CLUSTER_NAME} \
             --keep-cluster \
@@ -147,7 +147,7 @@ jobs:
           header: chaos-report
           message: |
             ## quilt-k3s chaos report
-            ${{ steps.chaos.outcome == 'success' && steps.chaos.outputs.chaos-exit-code == '0' && '✅ All scenarios passed.' || '❌ The chaos gauntlet did not pass (outcome: ' + (steps.chaos.outcome || 'never ran') + ').' }}
+            ${{ steps.chaos.outcome == 'success' && steps.chaos.outputs.chaos-exit-code == '0' && format('{0}', '✅ All scenarios passed.') || format('❌ The chaos gauntlet did not pass (outcome: {0}).', steps.chaos.outcome || 'never ran') }}
             See the `chaos-report` artifact for the full JSON / JUnit output.
 
       - name: Tear down k3d cluster

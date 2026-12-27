@@ -103,6 +103,54 @@ test("Cluster.create throws when k3d exits non-zero", async () => {
   );
 });
 
+test("Cluster.attachOrCreate attaches to a cluster that is already there", async () => {
+  const { executor, state } = makeExecutor(
+    new Map([["k3d cluster get quilt-test", { stdout: "", stderr: "", exitCode: 0 }]]),
+  );
+
+  const c = await Cluster.attachOrCreate({
+    name: "quilt-test",
+    nodes: 3,
+    executor,
+    readyTimeoutMs: 60_000,
+  });
+
+  assert.equal(c.name, "quilt-test");
+  // The cluster is used as it is: no "k3d cluster create" is attempted.
+  assert.deepEqual(
+    state.invocations.map((i) => `${i.command} ${i.args.join(" ")}`),
+    ["k3d cluster get quilt-test"],
+  );
+});
+
+test("Cluster.attachOrCreate provisions the cluster when there is none", async () => {
+  const { executor, state } = makeExecutor(
+    new Map([
+      ["k3d cluster get quilt-new", { stdout: "", stderr: "", exitCode: 1 }],
+      [
+        "k3d cluster create quilt-new --image rancher/k3s:v1.30.2-k3s1 --agents 3 --wait --timeout 60s",
+        { stdout: "", stderr: "", exitCode: 0 },
+      ],
+    ]),
+  );
+
+  const c = await Cluster.attachOrCreate({
+    name: "quilt-new",
+    nodes: 3,
+    executor,
+    readyTimeoutMs: 60_000,
+  });
+
+  assert.equal(c.nodes, 3);
+  assert.deepEqual(
+    state.invocations.map((i) => `${i.command} ${i.args.join(" ")}`),
+    [
+      "k3d cluster get quilt-new",
+      "k3d cluster create quilt-new --image rancher/k3s:v1.30.2-k3s1 --agents 3 --wait --timeout 60s",
+    ],
+  );
+});
+
 test("Cluster.getNodes parses the k3d JSON output", async () => {
   const { executor } = makeExecutor(
     new Map([

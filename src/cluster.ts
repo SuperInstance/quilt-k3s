@@ -117,14 +117,37 @@ export class Cluster {
    * Use for inspecting/tearing down clusters created earlier (or by hand).
    * Pair with {@link Cluster.exists} to check the cluster is really there.
    */
-  static attach(name: string): Cluster {
+  static attach(
+    name: string,
+    options: { readonly executor?: Executor | undefined; readonly nodes?: number | undefined } = {},
+  ): Cluster {
     return new Cluster({
       name,
       image: DEFAULT_IMAGE,
-      nodes: 0,
-      executor: defaultExecutor,
+      nodes: options.nodes ?? 0,
+      executor: options.executor ?? defaultExecutor,
       readyTimeoutMs: 60_000,
     });
+  }
+
+  /**
+   * Attach to the cluster if it is already there, otherwise provision one.
+   *
+   * {@link Cluster.create} alone is not enough: `k3d cluster create`
+   * exits non-zero when the cluster already exists, so a caller that made
+   * the cluster first — a CI job that deployed Quilt into it before
+   * running the scenarios, say — gets an error instead of the cluster it
+   * asked for. This is the "use it if it is there, make it if it is not"
+   * seam the CLI's `test` command needs.
+   */
+  static async attachOrCreate(options: ClusterOptions = {}): Promise<Cluster> {
+    const name = options.name ?? "quilt-chaos";
+    const existing = Cluster.attach(name, {
+      executor: options.executor,
+      nodes: options.nodes ?? 0,
+    });
+    if (await existing.exists()) return existing;
+    return Cluster.create(options);
   }
 
   /** Get a {@link K3sClient} bound to this cluster's kubeconfig. */
