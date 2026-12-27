@@ -59,7 +59,7 @@ jobs:
           # truncated download (or an error page) died as
           #   bash: line 2: syntax error near unexpected token 'newline'
           # instead of saying what had actually happened.
-          curl -fsSL -o /tmp/k3d-install.sh \\
+          curl -fsSL -o /tmp/k3d-install.sh \
             "https://raw.githubusercontent.com/k3d-io/k3d/${K3D_VERSION}/install.sh"
           TAG=${K3D_VERSION} bash /tmp/k3d-install.sh
           k3d version
