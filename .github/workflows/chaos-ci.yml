@@ -50,7 +50,18 @@ jobs:
 
       - name: Install k3d
         run: |
-          curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | TAG=${K3D_VERSION} bash
+          set -euo pipefail
+          # Fetch the installer for the version this job pins, check the
+          # download, then run it. The old line was
+          #   curl -s .../k3d/main/install.sh | TAG=${K3D_VERSION} bash
+          # which has no failure mode: -s hides errors, --fail was absent,
+          # and whatever came back was handed straight to bash. A
+          # truncated download (or an error page) died as
+          #   bash: line 2: syntax error near unexpected token 'newline'
+          # instead of saying what had actually happened.
+          curl -fsSL -o /tmp/k3d-install.sh \\
+            "https://raw.githubusercontent.com/k3d-io/k3d/${K3D_VERSION}/install.sh"
+          TAG=${K3D_VERSION} bash /tmp/k3d-install.sh
           k3d version
 
       - name: Install kubectl
