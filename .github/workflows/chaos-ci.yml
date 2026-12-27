@@ -99,7 +99,12 @@ jobs:
         run: |
           kubectl apply -f manifests/quilt-agent.yaml
           kubectl apply -f manifests/quilt-cell.yaml
-          kubectl -n quilt rollout status deployment/quilt-agent --timeout=120s
+          # `quilt-agent` is a DaemonSet (one pod per node -- that is what
+          # an agent is), not a Deployment. Waiting on
+          # `deployment/quilt-agent` failed with
+          # 'Error from server (NotFound): deployments.apps "quilt-agent"
+          # not found' right after the manifest had created it.
+          kubectl -n quilt rollout status daemonset/quilt-agent --timeout=120s
           kubectl -n quilt rollout status statefulset/quilt-cell --timeout=120s
 
       - name: Run chaos gauntlet
