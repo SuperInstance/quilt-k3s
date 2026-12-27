@@ -105,18 +105,6 @@ jobs:
           echo "::group::disk"
           df -h / /tmp 2>&1 || true
           echo "::endgroup::"
-          # WHY the deploy stalled, not just that it did. "0 of 4 updated
-          # pods are available" does not say whether the pods are waiting
-          # on an image that cannot be pulled, on a probe, or on
-          # scheduling; the pod state is the difference between a bug in
-          # this repo and a missing image.
-          echo "::group::quilt pods"
-          kubectl -n quilt get pods -o wide 2>&1 || true
-          kubectl -n quilt get events --sort-by=.lastTimestamp 2>&1 | tail -30 || true
-          kubectl -n quilt describe pods 2>&1 \
-            | grep -E "^(Name|Namespace|Status|Reason|Message|Image)|ImagePullBackOff|ErrImagePull|Failed|Back-off" \
-            | head -40 || true
-          echo "::endgroup::"
 
       - name: Deploy Quilt under test
         run: |
@@ -130,6 +118,16 @@ jobs:
           kubectl -n quilt rollout status daemonset/quilt-agent --timeout=120s
           kubectl -n quilt rollout status statefulset/quilt-cell --timeout=120s
 
+      - name: What the deploy did (diagnostics, always)
+        if: always()
+        run: |
+          echo "::group::quilt pods"
+          kubectl -n quilt get pods -o wide 2>&1 || true
+          kubectl -n quilt get events --sort-by=.lastTimestamp 2>&1 | tail -30 || true
+          kubectl -n quilt describe pods 2>&1 \
+            | grep -E "^(Name|Namespace|Status|Reason|Message|Image)|ImagePullBackOff|ErrImagePull|Failed|Back-off" \
+            | head -40 || true
+          echo "::endgroup::"
       - name: Run chaos gauntlet
         id: chaos
         run: |
