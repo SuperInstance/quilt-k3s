@@ -19,6 +19,12 @@ concurrency:
 permissions:
   contents: read
   pull-requests: write
+  # `mikepenz/action-junit-report` publishes the JUnit results as a CHECK
+  # RUN on the commit, and creating a check run needs `checks: write`.
+  # Without it the action failed with "Failed to create checks using the
+  # provided token. (HttpError: Resource not accessible by integration -
+  # .../checks/runs#create-a-check-run)" and took the job down with it.
+  checks: write
 
 env:
   K3D_VERSION: v5.6.0
@@ -68,7 +74,12 @@ jobs:
             --agents 3 \
             --wait \
             --timeout 120s
-          k3d node list --cluster ${CLUSTER_NAME} -o json
+          # `k3d node list` has no `--cluster` flag in k3d 5.6.0 (only
+          # `--no-headers` and `-o/--output`), so the old line failed with
+          # "Error: unknown flag: --cluster" and took the whole job down
+          # right after the cluster was created. There is exactly one
+          # cluster in this job, so listing them all is the same thing.
+          k3d node list -o json
       - name: What the cluster did (diagnostics, always)
         if: always()
         run: |
