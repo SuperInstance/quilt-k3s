@@ -103,7 +103,7 @@ jobs:
             --output ${REPORT_PATH}
           CHAOS_EXIT=$?
           set -e
-          echo "chaos-exit-code=${CHAOS_EXIT}" >> $GITHUB_OUTPUT
+          echo "chaos_exit_code=${CHAOS_EXIT}" >> $GITHUB_OUTPUT
 
       - name: Convert report to JUnit XML
         if: always()
@@ -147,7 +147,7 @@ jobs:
           header: chaos-report
           message: |
             ## quilt-k3s chaos report
-            ${{ steps.chaos.outcome == 'success' && steps.chaos.outputs.chaos-exit-code == '0' && '✅ All scenarios passed.' || '❌ The chaos gauntlet did not pass (outcome: ' + (steps.chaos.outcome || 'never ran') + ').' }}
+            ${{ steps.chaos.outcome == 'success' && steps.chaos.outputs.chaos_exit_code == '0' && '✅ All scenarios passed.' || '❌ The chaos gauntlet did not pass (outcome: ' + (steps.chaos.outcome || 'never ran') + ').' }}
             See the `chaos-report` artifact for the full JSON / JUnit output.
 
       - name: Tear down k3d cluster
@@ -155,7 +155,7 @@ jobs:
         run: k3d cluster delete ${CLUSTER_NAME} || true
 
       - name: Fail the job if any scenario failed
-        if: steps.chaos.outputs.chaos-exit-code != '0'
+        if: steps.chaos.outputs.chaos_exit_code != '0'
         run: |
-          echo "Chaos gauntlet failed with exit code ${{ steps.chaos.outputs.chaos-exit-code }}"
+          echo "Chaos gauntlet failed with exit code ${{ steps.chaos.outputs.chaos_exit_code }}"
           exit 1
