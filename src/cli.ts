@@ -44,7 +44,11 @@ async function main(): Promise<void> {
     .option("--continue-on-failure", "run all scenarios even if one fails", false)
     .option("-o, --output <path>", "write JSON report to this file", "chaos-report.json")
     .action(async (opts: { nodes: string; cluster: string; keepCluster: boolean; continueOnFailure: boolean; output: string }) => {
-      const cluster = await Cluster.create({
+      // Attach when the cluster is already there (CI creates it, deploys
+      // Quilt into it, then runs the gauntlet against it); otherwise make
+      // one. `k3d cluster create` refuses to create a cluster that
+      // already exists.
+      const cluster = await Cluster.attachOrCreate({
         name: opts.cluster,
         nodes: Number.parseInt(opts.nodes, 10),
       });
