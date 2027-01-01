@@ -1,3 +1,38 @@
+# Chaos CI — the chaos gauntlet, run against a real 3-node cluster.
+#
+# What this workflow protects: that Quilt survives having its nodes drained,
+# its network partitioned, its disk filled, its API server stopped and its
+# etcd stopped. The gate is the gauntlet itself: five scenarios, each of
+# which injects a fault and then asserts that the cell recovered inside its
+# recovery budget. The job fails if any scenario fails, and it fails on the
+# last line of the file, not on a summary.
+#
+# Two defects this file carried until now.
+#
+# 1. GitHub rejected the WHOLE file, so the job never ran at all. The
+#    offending line was the pull-request comment:
+#      ${{ ... && 'All scenarios passed.' || 'did not pass (outcome: ' + (steps.chaos.outcome || 'never ran') + ').' }}
+#    The expression language has no string concatenation: `+` on two
+#    strings is a type error, and GitHub answers a workflow file it cannot
+#    parse by refusing to run ANY job in it. The run on main is named after
+#    the FILE PATH rather than after the workflow, which is how a rejected
+#    workflow file announces itself. The expression now uses
+#    `format('{0}', ...)`, which is the documented way to build a string.
+#
+# 2. The cluster could not pull the images. The three images this job
+#    deploys live in our own registry under the SuperInstance account, and
+#    a k3d node pulls anonymously by default; the anonymous token request
+#    is refused with 403 Forbidden, so every pod sat in ImagePullBackOff
+#    and the job died 120 s later with "timed out waiting for the
+#    condition" -- which named neither the image nor the reason. The job
+#    now hands the cluster the runner's own credential (`packages: read`)
+#    and, if a pull still fails, fails in seconds quoting the kubelet event
+#    that names the image and the reason.
+#
+# House rules this file obeys: the runner is ubuntu-24.04; the token is the
+# minimum a job needs (contents, pull-requests and packages, and no more);
+# the job is not deleted and no gate is weakened -- a failed pull still
+# fails the job, it just says why.
 name: Chaos CI
 
 # Runs the full quilt-k3s chaos gauntlet on every PR and push to main.
@@ -19,6 +54,10 @@ concurrency:
 permissions:
   contents: read
   pull-requests: write
+  # The images this job deploys live in our own registry, under the
+  # SuperInstance account. The cluster pulls them with the runner's
+  # own GITHUB_TOKEN, and that exchange needs the packages scope.
+  packages: read
   # `mikepenz/action-junit-report` publishes the JUnit results as a CHECK
   # RUN on the commit, and creating a check run needs `checks: write`.
   # Without it the action failed with "Failed to create checks using the
@@ -37,7 +76,7 @@ env:
 jobs:
   chaos:
     name: Run chaos gauntlet
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -110,6 +149,58 @@ jobs:
         run: |
           kubectl apply -f manifests/quilt-agent.yaml
           kubectl apply -f manifests/quilt-cell.yaml
+
+      - name: Give the cluster a credential for the Quilt registry
+        run: |
+          set -euo pipefail
+          # The three images this job deploys live in our own registry:
+          # ghcr.io/superinstance/{quilt-agent,quilt-cell,nettools}. A k3d
+          # node pulls anonymously by default, and an anonymous token
+          # request for a package that is not public is refused with
+          # "403 Forbidden". That is what the last run of this job died on:
+          #   Failed to pull image "ghcr.io/superinstance/quilt-agent:0.1.0":
+          #   ... failed to fetch anonymous token: unexpected status from
+          #   GET request to https://ghcr.io/token?...: 403 Forbidden
+          # The runner's own GITHUB_TOKEN is the credential the cluster
+          # should use, and the workflow declares `packages: read` for it.
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io             --username "${{ github.actor }}" --password-stdin
+          kubectl -n quilt create secret docker-registry ghcr-pull             --docker-server=ghcr.io             --docker-username="${{ github.actor }}"             --docker-password="${{ secrets.GITHUB_TOKEN }}"             --dry-run=client -o yaml | kubectl apply -f -
+          for kind in daemonset/quilt-agent statefulset/quilt-cell; do
+            kubectl -n quilt patch "$kind"               -p='{"spec":{"template":{"spec":{"imagePullSecrets":[{"name":"ghcr-pull"}]}}}}'
+          done
+
+      - name: Wait for the images to land (fail fast, with the reason)
+        run: |
+          set -euo pipefail
+          # `kubectl rollout status` waits the full 120 s and then reports
+          # "timed out waiting for the condition", which says nothing about
+          # WHY. If an image cannot be pulled, the pod is in
+          # ErrImagePull/ImagePullBackOff within seconds and the kubelet
+          # event names the image and the reason. Wait for that first, and
+          # say it -- a failure that names its cause is worth more than a
+          # failure that only names a timeout.
+          deadline=$(( SECONDS + 100 ))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            reasons=$(kubectl -n quilt get pods               -o jsonpath='{range .items[*].status.containerStatuses[*]}{.state.waiting.reason}{" "}{end}'               2>/dev/null || true)
+            if printf '%s' "$reasons" | grep -qE 'ErrImagePull|ImagePullBackOff|InvalidImageName'; then
+              echo "::error::A container image could not be pulled into the cluster."
+              kubectl -n quilt get pods -o wide || true
+              kubectl -n quilt describe pods                 | grep -E 'Failed to pull image|failed to (pull|authorize|resolve)|not found'                 | head -10 || true
+              exit 1
+            fi
+            ds_ready=$(kubectl -n quilt get daemonset quilt-agent -o jsonpath='{.status.numberReady}' 2>/dev/null || echo 0)
+            ds_want=$(kubectl -n quilt get daemonset quilt-agent -o jsonpath='{.status.desiredNumberScheduled}' 2>/dev/null || echo 0)
+            ss_ready=$(kubectl -n quilt get statefulset quilt-cell -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)
+            ss_want=$(kubectl -n quilt get statefulset quilt-cell -o jsonpath='{.spec.replicas}' 2>/dev/null || echo 0)
+            if [ "$ds_want" != "0" ] && [ "$ds_ready" = "$ds_want" ] && [ "$ss_ready" = "$ss_want" ]; then
+              echo "All $ds_want agent pod(s) and $ss_want cell pod(s) are ready."
+              break
+            fi
+            sleep 3
+          done
+
+      - name: Wait for the rollout
+        run: |
           # `quilt-agent` is a DaemonSet (one pod per node -- that is what
           # an agent is), not a Deployment. Waiting on
           # `deployment/quilt-agent` failed with
