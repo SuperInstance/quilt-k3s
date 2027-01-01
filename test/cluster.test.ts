@@ -61,7 +61,7 @@ test("Cluster.create shells out to k3d with the right arguments", async () => {
   const { executor, state } = makeExecutor(
     new Map([
       ["k3d cluster create quilt-test --image rancher/k3s:v1.30.2-k3s1 --agents 3 --wait --timeout 60s", { stdout: "", stderr: "", exitCode: 0 }],
-      ["k3d node list --output json --cluster quilt-test", { stdout: NODES_JSON, stderr: "", exitCode: 0 }],
+      ["k3d node list --output json", { stdout: NODES_JSON, stderr: "", exitCode: 0 }],
     ]),
   );
 
@@ -107,7 +107,7 @@ test("Cluster.getNodes parses the k3d JSON output", async () => {
   const { executor } = makeExecutor(
     new Map([
       ["k3d cluster create q --image rancher/k3s:v1.30.2-k3s1 --agents 3 --wait --timeout 60s", { stdout: "", stderr: "", exitCode: 0 }],
-      ["k3d node list --output json --cluster q", { stdout: NODES_JSON, stderr: "", exitCode: 0 }],
+      ["k3d node list --output json", { stdout: NODES_JSON, stderr: "", exitCode: 0 }],
     ]),
   );
 
@@ -120,10 +120,32 @@ test("Cluster.getNodes parses the k3d JSON output", async () => {
   assert.equal(nodes[1]?.ipAddress, "172.18.0.3");
 });
 
+test("Cluster.getNodes keeps only the nodes of this cluster", async () => {
+  // k3d v5.6.0's `node list` has no --cluster flag, so every node comes
+  // back and the cluster has to be read off the node itself.  The label
+  // k3d uses is "k3d.cluster" (pkg/types: LabelClusterName).
+  const mixed = JSON.stringify([
+    { name: "mine-server-0", role: "server", state: { status: "ready" }, runtimeLabels: { "k3d.cluster": "q" } },
+    { name: "other-server-0", role: "server", state: { status: "ready" }, runtimeLabels: { "k3d.cluster": "other" } },
+    { name: "unlabelled", role: "agent", state: { status: "ready" } },
+  ]);
+  const { executor } = makeExecutor(
+    new Map([
+      ["k3d cluster create q --image rancher/k3s:v1.30.2-k3s1 --agents 3 --wait --timeout 60s", { stdout: "", stderr: "", exitCode: 0 }],
+      ["k3d node list --output json", { stdout: mixed, stderr: "", exitCode: 0 }],
+    ]),
+  );
+
+  const c = await Cluster.create({ name: "q", nodes: 3, executor, readyTimeoutMs: 60_000 });
+  const nodes = await c.getNodes();
+  assert.equal(nodes.length, 2);
+  assert.deepEqual(nodes.map((n) => n.name), ["mine-server-0", "unlabelled"]);
+});
+
 test("Cluster.getPods parses kubectl JSON", async () => {
   const responses = new Map<string, { stdout: string; stderr: string; exitCode: number }>();
   responses.set("k3d cluster create q --image rancher/k3s:v1.30.2-k3s1 --agents 3 --wait --timeout 60s", { stdout: "", stderr: "", exitCode: 0 });
-  responses.set("k3d node list --output json --cluster q", { stdout: NODES_JSON, stderr: "", exitCode: 0 });
+  responses.set("k3d node list --output json", { stdout: NODES_JSON, stderr: "", exitCode: 0 });
   responses.set("kubectl --kubeconfig ~/.k3d/q/kubeconfig.yaml get pods -A -o json", { stdout: PODS_JSON, stderr: "", exitCode: 0 });
 
   const { executor } = makeExecutor(responses);
@@ -146,7 +168,7 @@ test("Cluster.waitForReady resolves when all nodes are ready", async () => {
     async exec(command, args) {
       const key = `${command} ${args.join(" ")}`;
       if (key.startsWith("k3d cluster create")) return { stdout: "", stderr: "", exitCode: 0 };
-      if (key === "k3d node list --output json --cluster q") {
+      if (key === "k3d node list --output json") {
         call += 1;
         if (call < 2) {
           return {
@@ -172,7 +194,7 @@ test("Cluster.waitForReady throws on timeout", async () => {
     new Map([
       ["k3d cluster create q --image rancher/k3s:v1.30.2-k3s1 --agents 1 --wait --timeout 1s", { stdout: "", stderr: "", exitCode: 0 }],
       [
-        "k3d node list --output json --cluster q",
+        "k3d node list --output json",
         { stdout: JSON.stringify([{ name: "s0", role: "server", state: { status: "notready" } }]), stderr: "", exitCode: 0 },
       ],
     ]),

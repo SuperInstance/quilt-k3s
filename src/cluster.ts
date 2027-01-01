@@ -51,6 +51,17 @@ export interface Executor {
   exec(command: string, args: readonly string[]): Promise<{ stdout: string; stderr: string; exitCode: number }>;
 }
 
+/**
+ * The cluster a node belongs to, when the k3d output says so.
+ *
+ * k3d keeps the cluster name in the node's runtime labels under
+ * "k3d.cluster" (pkg/types: LabelClusterName).  A node whose cluster
+ * cannot be read is kept: dropping it would silently hide a node.
+ */
+function clusterOf(node: { cluster?: string; runtimeLabels?: Record<string, string> }): string | undefined {
+  return node.cluster ?? node.runtimeLabels?.["k3d.cluster"];
+}
+
 /** Default k3s image used when provisioning. */
 const DEFAULT_IMAGE = "rancher/k3s:v1.30.2-k3s1";
 
@@ -160,22 +171,24 @@ export class Cluster {
 
   /** List all nodes in the cluster. */
   async getNodes(): Promise<readonly ClusterNode[]> {
-    const { stdout } = await this.executor.exec("k3d", [
-      "node",
-      "list",
-      "--output",
-      "json",
-      "--cluster",
-      this.name,
-    ]);
+    // k3d v5.6.0's `node list` has no --cluster flag.  The command
+    // accepts only --no-headers and --output, and its positional
+    // argument is a *node* name ("list [NODE [NODE...]]"), not a
+    // cluster name -- so asking for `--cluster` dies with
+    //   "Error: unknown flag: --cluster"
+    // and the whole chaos run never gets past the first listing.
+    // List every node and keep the ones that belong to this cluster.
+    const { stdout } = await this.executor.exec("k3d", ["node", "list", "--output", "json"]);
     if (!stdout.trim()) return [];
     const raw = JSON.parse(stdout) as ReadonlyArray<{
       name: string;
       role: string;
       state?: { status?: string };
       ip?: { address?: string };
+      cluster?: string;
+      runtimeLabels?: Record<string, string>;
     }>;
-    return raw.map((n) => ({
+    return raw.filter((n) => clusterOf(n) === undefined || clusterOf(n) === this.name).map((n) => ({
       name: n.name,
       role: (n.role === "server" ? "server" : "agent") as ClusterNode["role"],
       state: ((): ClusterNode["state"] => {

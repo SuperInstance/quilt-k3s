@@ -19,6 +19,11 @@ concurrency:
 permissions:
   contents: read
   pull-requests: write
+  # mikepenz/action-junit-report publishes the results as a check run,
+  # and creating a check run needs checks: write.  Without it the step
+  # fails with "Failed to create checks using the provided token
+  # (HttpError: Resource not accessible by integration)".
+  checks: write
 
 env:
   K3D_VERSION: v5.6.0
@@ -68,7 +73,10 @@ jobs:
             --agents 3 \
             --wait \
             --timeout 120s
-          k3d node list --cluster ${CLUSTER_NAME} -o json
+          # k3d v5.6.0's `node list` has no --cluster flag: it accepts
+          # only --no-headers and --output, and the positional argument is a
+          # *node* name.  Listing every node is what the command can do.
+          k3d node list -o json
       - name: What the cluster did (diagnostics, always)
         if: always()
         run: |
@@ -95,7 +103,10 @@ jobs:
         id: chaos
         run: |
           set +e
-          node dist/cli.js test \
+          # tsconfig has rootDir "." and outDir "./dist", so the built CLI
+          # lands at dist/src/cli.js -- the same path package.json's "bin"
+          # points at.
+          node dist/src/cli.js test \
             --nodes 3 \
             --cluster ${CLUSTER_NAME} \
             --keep-cluster \
@@ -147,7 +158,7 @@ jobs:
           header: chaos-report
           message: |
             ## quilt-k3s chaos report
-            ${{ steps.chaos.outcome == 'success' && steps.chaos.outputs.chaos_exit_code == '0' && '✅ All scenarios passed.' || '❌ The chaos gauntlet did not pass (outcome: ' + (steps.chaos.outcome || 'never ran') + ').' }}
+            ${{ steps.chaos.outcome == 'success' && steps.chaos.outputs.chaos_exit_code == '0' && '✅ All scenarios passed.' || format('❌ The chaos gauntlet did not pass (outcome: {0}).', steps.chaos.outcome || 'never ran') }}
             See the `chaos-report` artifact for the full JSON / JUnit output.
 
       - name: Tear down k3d cluster
