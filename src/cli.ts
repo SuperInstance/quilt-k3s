@@ -44,10 +44,16 @@ async function main(): Promise<void> {
     .option("--continue-on-failure", "run all scenarios even if one fails", false)
     .option("-o, --output <path>", "write JSON report to this file", "chaos-report.json")
     .action(async (opts: { nodes: string; cluster: string; keepCluster: boolean; continueOnFailure: boolean; output: string }) => {
-      const cluster = await Cluster.create({
-        name: opts.cluster,
-        nodes: Number.parseInt(opts.nodes, 10),
-      });
+      // The CI workflow provisions the cluster before it deploys the
+      // manifests the scenarios expect, so attach to the cluster that is
+      // already there.  Cluster.create throws when the name is taken,
+      // which used to kill the run before a report was ever written.
+      const cluster = await maybeExisting(opts.cluster, true, Number.parseInt(opts.nodes, 10));
+      if (!cluster) {
+        console.error(`Could not prepare cluster ${opts.cluster}.`);
+        process.exitCode = 1;
+        return;
+      }
       try {
         const engine = new ChaosEngine({ cluster, scenarios: ALL_SCENARIOS });
         const report = await engine.runAll({ continueOnFailure: opts.continueOnFailure });
@@ -132,13 +138,13 @@ async function main(): Promise<void> {
   await program.parseAsync(process.argv);
 }
 
-async function maybeExisting(name: string, allowCreate: boolean): Promise<Cluster | null> {
+async function maybeExisting(name: string, allowCreate: boolean, nodes?: number): Promise<Cluster | null> {
   // Attach first: `Cluster.create` provisions and throws when the cluster
   // already exists, which is the common case for re-running a scenario.
   const cluster = Cluster.attach(name);
   if (await cluster.exists()) return cluster;
   if (!allowCreate) return null;
-  return Cluster.create({ name });
+  return nodes === undefined ? Cluster.create({ name }) : Cluster.create({ name, nodes });
 }
 
 async function probeExists(name: string): Promise<boolean> {
